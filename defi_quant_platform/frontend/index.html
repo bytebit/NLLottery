@@ -1,0 +1,215 @@
+
+<!DOCTYPE html>
+<html>
+<head>
+<title>DeFi Quant Dashboard</title>
+<!-- 备用ethers.js CDN链接 -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/5.7.2/ethers.umd.min.js"></script>
+<style>
+  body {
+    font-family: Arial, sans-serif;
+    margin: 20px;
+  }
+  .wallet-connector {
+    padding: 20px;
+    border: 1px solid #ccc;
+    border-radius: 12px;
+    margin-bottom: 20px;
+  }
+  .wallet-buttons {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 10px;
+  }
+  .wallet-button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 16px;
+    cursor: pointer;
+    border-radius: 8px;
+    border: 1px solid #ddd;
+    background: white;
+  }
+  .wallet-button:hover {
+    background: #f5f5f5;
+  }
+  .wallet-button img {
+    width: 24px;
+    height: 24px;
+  }
+  .pool-info {
+    margin-top: 20px;
+  }
+</style>
+</head>
+
+<body>
+
+<h2>DeFi Quant Dashboard</h2>
+
+<div class="wallet-connector">
+  <h3 id="wallet-status">请选择钱包</h3>
+  <p id="wallet-address"></p>
+  <div id="wallet-buttons" class="wallet-buttons">
+    <!-- 钱包按钮将在这里动态生成 -->
+  </div>
+</div>
+
+<div class="pool-info">
+  <h3>Best Pool</h3>
+  <pre id="pool"></pre>
+</div>
+
+<button onclick="invest()">Invest</button>
+
+<script>
+
+let provider
+let signer
+let walletAddress
+let wallets = [];
+
+// 初始化EIP-6963钱包检测
+function initEIP6963() {
+  console.log('初始化EIP-6963钱包检测...');
+  
+  // 监听钱包广播事件
+  window.addEventListener('eip6963:announceProvider', (event) => {
+    const wallet = event.detail;
+    console.log('检测到钱包:', wallet.info.name);
+    
+    // 检查是否已经添加过这个钱包
+    const exists = wallets.some(w => w.info.uuid === wallet.info.uuid);
+    if (!exists) {
+      wallets.push(wallet);
+      updateWalletButtons();
+    }
+  });
+  
+  // 发送请求钱包事件
+  window.dispatchEvent(new Event('eip6963:requestProvider'));
+  
+  // 同时检查传统的window.ethereum
+  if (window.ethereum) {
+    console.log('检测到传统钱包:', window.ethereum);
+    // 添加传统钱包到列表
+    const legacyWallet = {
+      info: {
+        uuid: 'legacy-' + Date.now(),
+        name: '默认钱包',
+        icon: 'data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjQiIGhlaWdodD0iMjQiIHZpZXdCb3g9IjAgMCAyNCAyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KPHBhdGggZD0iTTAgMGgyNHYyNEgweiIgZmlsbD0ibm9uZSIvPgo8cGF0aCBkPSJNMTIgMkM2LjQ4IDIgMiA2LjQ4IDIgMTJzNC40OCAxMCAxMCAxMCAxMC00LjQ4IDEwLTEwLTQuNDgtMTAtMTAtMTB6bTAtMkM3Ljc0IDAgNSAxLjI2IDUgNGMxLjIgMCAyLjIgLjUgMi45MyAxLjMzbDQuMDcgNC4wN2MtLjA4LjIzLS4xMy40Ny0uMTMuNzNjMCAxLjcgMS4zOSAzLjEgMy4xMyAzLjFzMy4xMy0xLjMgMy4xMy0zLjFjMC0uMjYtLjA1LS41LS4xMy0uNzNsNC4wNy00LjA3QzIyLjggNS41MiAyMiA0LjUgMjIgNGMtMyAwLTUtMS4yNi01LTRzMS4yNi01IDUtNnoiIGZpbGw9InJnYmEoMjU1LCAyNTUsIDI1NSwgMC4xKSIvPgo8cGF0aCBkPSJNMTIgMTBjLTIuNzYgMC01IDItNSA1czIuMjQgNSA1IDUgNS0yLjI0IDUtNXMyLjI0LTUgNS01em0wLTJjLTEuMTAgMC0yIC45LTIgMnMuOSAyIDIgMiAyLS45IDItMnMtLjktMi0yLTJ6IiBmaWxsPSJyZ2JhKDI1NSwgMjU1LCAyNTUsIDAuMSkiLz4KPC9zdmc+Cg==',
+        rdns: 'legacy.wallet'
+      },
+      provider: window.ethereum
+    };
+    wallets.push(legacyWallet);
+    updateWalletButtons();
+  }
+}
+
+// 更新钱包按钮
+function updateWalletButtons() {
+  const container = document.getElementById('wallet-buttons');
+  container.innerHTML = '';
+  
+  if (wallets.length === 0) {
+    container.innerHTML = '<p>未检测到已安装的浏览器钱包。</p>';
+    return;
+  }
+  
+  wallets.forEach(wallet => {
+    const button = document.createElement('button');
+    button.className = 'wallet-button';
+    button.innerHTML = `
+      <img src="${wallet.info.icon}" alt="${wallet.info.name}">
+      <span>${wallet.info.name}</span>
+    `;
+    button.onclick = () => connectWallet(wallet.provider);
+    container.appendChild(button);
+  });
+}
+
+// 连接钱包
+async function connectWallet(walletProvider) {
+  try {
+    console.log('连接钱包:', walletProvider);
+    
+    // 检查ethers是否加载
+    if (typeof ethers === 'undefined') {
+      throw new Error('ethers.js 未加载，请刷新页面重试');
+    }
+    
+    // 创建provider
+    provider = new ethers.providers.Web3Provider(walletProvider);
+    console.log('创建provider成功');
+    
+    // 请求账户访问
+    console.log('请求账户访问...');
+    try {
+      await provider.send("eth_requestAccounts", []);
+      console.log('账户访问请求成功');
+    } catch (error) {
+      console.error('账户访问失败:', error);
+      if (error.code === 4001) {
+        throw new Error('用户拒绝了钱包连接请求');
+      }
+      throw error;
+    }
+    
+    // 获取签名者
+    signer = provider.getSigner();
+    console.log('获取签名者成功');
+    
+    // 获取钱包地址
+    walletAddress = await signer.getAddress();
+    console.log('获取钱包地址成功:', walletAddress);
+    
+    // 更新UI
+    document.getElementById('wallet-status').innerText = '已连接';
+    document.getElementById('wallet-address').innerText = '当前账户: ' + walletAddress;
+    document.getElementById('wallet-buttons').innerHTML = '<p>已成功连接钱包</p>';
+    
+  } catch (error) {
+    console.error("连接钱包失败:", error);
+    alert("连接钱包失败: " + error.message);
+  }
+}
+
+async function loadPool(){
+  try {
+    let res = await fetch("/best_pool")
+    if (!res.ok) {
+      throw new Error(`API错误: ${res.status}`);
+    }
+    let data = await res.json()
+    if (data.error) {
+      throw new Error(data.error);
+    }
+    document.getElementById("pool").innerText =
+    JSON.stringify(data,null,2)
+  } catch (error) {
+    console.error("加载数据失败:", error)
+    document.getElementById("pool").innerText = "加载数据失败: " + error.message
+  }
+}
+
+async function invest(){
+  if (!walletAddress) {
+    alert('请先连接钱包');
+    return;
+  }
+  alert("Here you would call Uniswap router with ethers.js")
+}
+
+// 初始化
+window.onload = function() {
+  initEIP6963();
+  loadPool();
+};
+
+</script>
+
+</body>
+</html>
